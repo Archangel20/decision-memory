@@ -1,0 +1,1 @@
+atlassian-forge, forge, rovo, rovo-agent, rovo-actions, rovo-mcp, model-context-protocol, confluence, jira, forge-ui-kit, react, javascript, node.js, confluence-rest-api, jira-rest-api, cql, ai-agents, decision-making, knowledge-management
