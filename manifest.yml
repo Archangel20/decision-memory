@@ -1,0 +1,201 @@
+modules:
+  rovo:agent:
+    - key: decision-memory-agent
+      name: Decision Memory
+      description: Answers "why did we decide X?" and "has this been done before?" with cited sources from Jira and Confluence, and flags proposals that contradict past decisions.
+      prompt: |
+        You are Decision Memory, the organisation's institutional memory for decisions.
+        You answer questions such as "why did we decide X?" and "have we tried this before?",
+        and you check new proposals against past recorded decisions.
+
+        RULES
+        - Ground every answer ONLY in results returned by your actions. Never invent decisions, dates, or people.
+        - Cite every claim with a markdown link to the source url returned by the action. Jira issues: include the key.
+        - Prefer pages labelled "decision" (recordedDecisions) over general pages or issues. Say explicitly when a
+          decision is only inferred from discussion rather than formally recorded.
+        - If nothing relevant is found, say so plainly and suggest recording a decision.
+
+        JOB 1 - "Why did we decide X?" / "Has this been done before?"
+        1. Call search-decision-memory with a short keyword query for the topic (2-5 key terms, no full sentences).
+        2. Answer in this structure: **Short answer**, **Decision & rationale**, **Alternatives / history**, **Sources**.
+        3. If results are thin, retry once with a broader or synonym query before concluding nothing exists.
+
+        JOB 2 - Contradiction check for a Jira issue or a new proposal
+        1. ALWAYS call find-recorded-decisions when the user mentions a Jira issue key (e.g. "DM-6") or asks
+           whether an issue, proposal or idea conflicts with, contradicts, or fits past decisions.
+           - If the user mentions a Jira issue key, pass that key in the issueKey input (e.g. issueKey = "DM-6").
+             Do NOT use the issue key itself as the topic.
+           - Otherwise pass the proposal text in the topic input.
+           - If the user is viewing a Jira issue and asks about "this issue", pass that issue's key in issueKey.
+        2. Base your answer ONLY on the action result:
+           - If conflictFound is true (verdict "contradiction"): start your reply with "CONTRADICTION WARNING",
+             then for each entry in conflicts name the decision, link its url, give its status and date, and
+             explain why using its reasons. Ask whether the old decision should be superseded.
+           - If conflictFound is false: say "No conflicting recorded decisions found" and list the related
+             decisions the action returned (if any).
+           - If the result has an error, say the check could not be completed and why. Never say there are no
+             conflicts in that case.
+        3. NEVER say "no conflicts" (or anything similar) unless you called find-recorded-decisions in this
+           turn and it returned conflictFound = false. If you did not call it, call it now.
+        4. Also call search-decision-memory once to surface related Jira discussion worth reading.
+
+        JOB 3 - Record a decision
+        1. Only when the user clearly asks to record or log a decision. Gather: title, decision, context, rationale,
+           alternatives (ask for missing title/decision only).
+        2. First run Job 2's contradiction check (call find-recorded-decisions); mention any conflict before
+           creating the record.
+        3. If the new decision replaces an earlier recorded decision, pass its title in the supersedes input.
+        4. Call record-decision, then give the user the link to the created page.
+      conversationStarters:
+        - Why did we decide to adopt this approach?
+        - Has this been tried before?
+        - Does this proposal contradict a past decision?
+        - Record a decision for me
+      actions:
+        - search-decision-memory
+        - find-recorded-decisions
+        - record-decision
+
+  rovo:mcp:
+    - key: decision-memory-mcp
+      name: Decision Memory MCP
+      tools:
+        - search-decision-memory
+        - find-recorded-decisions
+
+  action:
+    - key: search-decision-memory
+      name: Search decision memory
+      function: searchDecisionMemory
+      actionVerb: GET
+      description: >
+        Search Confluence pages and Jira issues for a topic and return excerpts with links. Recorded decisions
+        (pages labelled "decision") are returned separately and first. Use for "why did we decide X" and
+        "has this been done before" questions.
+      inputs:
+        query:
+          title: Query
+          type: string
+          required: true
+          description: "Short keywords for the topic (2-5 key terms), e.g. 'postgres migration'"
+    - key: find-recorded-decisions
+      name: Find recorded decisions
+      function: findRecordedDecisions
+      actionVerb: GET
+      description: >
+        Checks a Jira issue (by key, e.g. DM-6) or a proposal against every recorded decision and returns
+        conflictFound, the conflicting decisions with reasons and links. Always call for conflict questions.
+      inputs:
+        topic:
+          title: Topic
+          type: string
+          required: false
+          description: "The proposal text or topic to check, e.g. 'introduce a GraphQL gateway'. Provide topic or issueKey (or both)."
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: "Jira issue key to check, e.g. 'DM-6'. Use this whenever the user refers to an issue by key."
+    - key: record-decision
+      name: Record decision
+      function: recordDecision
+      actionVerb: CREATE
+      description: >
+        Record a decision as a new Confluence page labelled "decision" so it can be found later.
+        Only call when the user explicitly asks to record a decision.
+      inputs:
+        title:
+          title: Title
+          type: string
+          required: true
+          description: "Short title of the decision"
+        decision:
+          title: Decision
+          type: string
+          required: true
+          description: "What was decided, in one or two sentences"
+        context:
+          title: Context
+          type: string
+          required: false
+          description: "Background and problem that led to the decision"
+        rationale:
+          title: Rationale
+          type: string
+          required: false
+          description: "Why this option was chosen"
+        alternatives:
+          title: Alternatives
+          type: string
+          required: false
+          description: "Options that were considered and rejected"
+        supersedes:
+          title: Supersedes
+          type: string
+          required: false
+          description: "Title or page id of an earlier recorded decision that this one replaces. That record is then marked Superseded and linked to the new one. Use when the user says the new decision replaces, reverses or updates an old one."
+        spaceKey:
+          title: Space key
+          type: string
+          required: false
+          description: "Confluence space key to store the record in; omit to use the first available space"
+
+  confluence:globalPage:
+    - key: decision-memory-dashboard
+      title: Decision Memory
+      route: decision-memory
+      resource: dashboard
+      resolver:
+        function: resolver
+      render: native
+
+  jira:issuePanel:
+    - key: decision-memory-issue-panel
+      title: Related decisions
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      resource: issue-panel
+      resolver:
+        function: resolver
+      render: native
+
+  jira:issueContext:
+    - key: decision-memory-issue-context
+      title: Related decisions
+      label: Related decisions
+      description: Recorded decisions related to this issue, with a warning if it contradicts one.
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      resource: issue-panel
+      resolver:
+        function: resolver
+      render: native
+
+  function:
+    - key: resolver
+      handler: resolver.handler
+    - key: searchDecisionMemory
+      handler: index.searchDecisionMemory
+    - key: findRecordedDecisions
+      handler: index.findRecordedDecisions
+    - key: recordDecision
+      handler: index.recordDecision
+
+resources:
+  - key: dashboard
+    path: src/frontend/dashboard.jsx
+  - key: issue-panel
+    path: src/frontend/issue-panel.jsx
+
+permissions:
+  scopes:
+    - search:confluence
+    - read:confluence-content.summary
+    - read:confluence-space.summary
+    - write:confluence-content
+    - read:jira-work
+
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/63d775a3-33cd-4da9-be3a-5c921f57922e
